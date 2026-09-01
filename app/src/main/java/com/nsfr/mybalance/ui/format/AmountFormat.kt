@@ -1,5 +1,9 @@
 package com.nsfr.mybalance.ui.format
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -12,7 +16,7 @@ fun formatRubles(minor: Long): String = synchronized(rubleFormat) {
 }
 
 fun parseAmountToMinor(value: String): Long {
-    val normalized = value.trim().replace(" ", "").replace(',', '.')
+    val normalized = normalizeAmountInput(value).trim().replace(',', '.')
     require(normalized.isNotEmpty()) { "Введите сумму" }
     return BigDecimal(normalized)
         .setScale(2, RoundingMode.UNNECESSARY)
@@ -21,7 +25,7 @@ fun parseAmountToMinor(value: String): Long {
 }
 
 fun formatAmountInput(value: String): String {
-    val compact = value.replace(" ", "")
+    val compact = normalizeAmountInput(value)
     val match = AMOUNT_INPUT.matchEntire(compact) ?: return value
     val (sign, integer, separator, fraction) = match.destructured
     val groupedInteger = integer
@@ -32,8 +36,47 @@ fun formatAmountInput(value: String): String {
     return sign + groupedInteger + separator + fraction
 }
 
-fun amountInput(minor: Long): String = formatAmountInput(
-    BigDecimal.valueOf(minor, 2).stripTrailingZeros().toPlainString(),
-)
+fun normalizeAmountInput(value: String): String = value.filterNot(::isGroupingSpace)
+
+fun amountInput(minor: Long): String =
+    BigDecimal.valueOf(minor, 2).stripTrailingZeros().toPlainString()
+
+object AmountVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val formatted = formatAmountInput(text.text)
+        return TransformedText(
+            text = AnnotatedString(formatted),
+            offsetMapping = AmountOffsetMapping(text.text, formatted),
+        )
+    }
+}
+
+private class AmountOffsetMapping(
+    original: String,
+    transformed: String,
+) : OffsetMapping {
+    private val originalToTransformed = IntArray(original.length + 1)
+    private val transformedToOriginal = IntArray(transformed.length + 1)
+
+    init {
+        var originalOffset = 0
+        transformed.indices.forEach { transformedIndex ->
+            if (!isGroupingSpace(transformed[transformedIndex])) {
+                originalOffset = (originalOffset + 1).coerceAtMost(original.length)
+                originalToTransformed[originalOffset] = transformedIndex + 1
+            }
+            transformedToOriginal[transformedIndex + 1] = originalOffset
+        }
+    }
+
+    override fun originalToTransformed(offset: Int): Int =
+        originalToTransformed[offset.coerceIn(originalToTransformed.indices)]
+
+    override fun transformedToOriginal(offset: Int): Int =
+        transformedToOriginal[offset.coerceIn(transformedToOriginal.indices)]
+}
 
 private val AMOUNT_INPUT = Regex("([+-]?)(\\d*)([,.]?)(\\d*)")
+
+private fun isGroupingSpace(char: Char): Boolean =
+    char == ' ' || char == '\u00A0' || char == '\u202F'

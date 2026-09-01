@@ -3,17 +3,13 @@ package com.nsfr.mybalance.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -60,8 +56,9 @@ import com.nsfr.mybalance.data.ReminderType
 import com.nsfr.mybalance.data.TransactionEntity
 import com.nsfr.mybalance.data.TransactionType
 import com.nsfr.mybalance.io.CsvFilter
+import com.nsfr.mybalance.ui.format.AmountVisualTransformation
 import com.nsfr.mybalance.ui.format.amountInput
-import com.nsfr.mybalance.ui.format.formatAmountInput
+import com.nsfr.mybalance.ui.format.normalizeAmountInput
 import com.nsfr.mybalance.ui.format.parseAmountToMinor
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -103,11 +100,12 @@ fun AccountEditorDialog(
                 }
                 OutlinedTextField(
                     balance,
-                    { balance = formatAmountInput(it) },
+                    { balance = normalizeAmountInput(it) },
                     label = { Text(if (account == null) "Начальный баланс" else "Текущий баланс") },
                     suffix = { Text("₽") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
+                    visualTransformation = AmountVisualTransformation,
                 )
                 ToggleRow("Основной счёт", primary) { primary = it }
                 if (account != null) ToggleRow("Скрыть счёт", archived) { archived = it }
@@ -208,7 +206,14 @@ fun BudgetEditorDialog(
         title = { Text(category.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(amount, { amount = formatAmountInput(it) }, label = { Text("Лимит на месяц") }, suffix = { Text("₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(
+                    amount,
+                    { amount = normalizeAmountInput(it) },
+                    label = { Text("Лимит на месяц") },
+                    suffix = { Text("₽") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = AmountVisualTransformation,
+                )
                 ToggleRow("Переносить остаток", carry) { carry = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -230,7 +235,7 @@ fun BudgetEditorDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionEditorSheet(
     accounts: List<AccountEntity>,
@@ -282,7 +287,7 @@ fun TransactionEditorSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxHeight(0.94f),
+        modifier = Modifier.fillMaxHeight(0.86f),
         sheetState = sheetState,
     ) {
         Column(
@@ -305,12 +310,13 @@ fun TransactionEditorSheet(
             }
             OutlinedTextField(
                 amount,
-                { amount = formatAmountInput(it) },
+                { amount = normalizeAmountInput(it) },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Сумма") },
                 suffix = { Text("₽") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
+                visualTransformation = AmountVisualTransformation,
             )
             ChoiceField("Счёт", activeAccounts, sourceId, { it.id }, { it.name }) { sourceId = it }
             if (type == TransactionType.TRANSFER) {
@@ -319,28 +325,30 @@ fun TransactionEditorSheet(
                 val expected = if (type == TransactionType.EXPENSE) CategoryType.EXPENSE else CategoryType.INCOME
                 val available = categoriesByUsage(categories, categoryUsage, expected)
                 Text("Категория", style = MaterialTheme.typography.labelMedium)
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val tileWidth = (maxWidth - 12.dp) / 3
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        maxItemsInEachRow = 3,
-                    ) {
-                        available.forEach { category ->
-                            FilterChip(
-                                selected = categoryId == category.id,
-                                onClick = { categoryId = category.id },
-                                modifier = Modifier.height(56.dp).width(tileWidth),
-                                label = {
-                                    Text(
-                                        category.name,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                leadingIcon = { Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb)) },
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    available.chunked(3).forEach { rowCategories ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rowCategories.forEach { category ->
+                                FilterChip(
+                                    selected = categoryId == category.id,
+                                    onClick = { categoryId = category.id },
+                                    modifier = Modifier.height(64.dp).weight(1f),
+                                    label = {
+                                        Text(
+                                            category.name,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = { Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb)) },
+                                )
+                            }
+                            repeat(3 - rowCategories.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -513,7 +521,14 @@ fun ReminderEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReminderType.entries.forEach { value -> FilterChip(type == value, { type = value }, label = { Text(value.title()) }) }
                 }
-                OutlinedTextField(amount, { amount = formatAmountInput(it) }, label = { Text("Сумма") }, suffix = { Text("₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(
+                    amount,
+                    { amount = normalizeAmountInput(it) },
+                    label = { Text("Сумма") },
+                    suffix = { Text("₽") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = AmountVisualTransformation,
+                )
                 ChoiceField("Счёт", activeAccounts, accountId, { it.id }, { it.name }) { accountId = it }
                 ChoiceField("Категория", availableCategories, categoryId, { it.id }, { it.name }) { categoryId = it }
                 ChoiceField("Повторение", ReminderFrequency.entries, frequency, { it }, { it.title() }) { frequency = it }
