@@ -145,12 +145,6 @@ fun MyBalanceApp(
     LaunchedEffect(state.accounts.size, state.settings.tilePrompted) {
         if (state.accounts.isNotEmpty() && !state.settings.tilePrompted) tileOfferVisible = true
     }
-    LaunchedEffect(state.accounts.isEmpty()) {
-        if (state.accounts.isEmpty()) {
-            tab = MainTab.ACCOUNTS
-            showAccountEditor = true
-        }
-    }
     LaunchedEffect(quickAddRequest, state.reminders, state.accounts.size) {
         if (quickAddRequest != null && state.accounts.isNotEmpty()) {
             val reminder = quickAddRequest.reminderId?.let { id -> state.reminders.firstOrNull { it.id == id } }
