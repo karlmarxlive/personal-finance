@@ -287,7 +287,7 @@ fun TransactionEditorSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxHeight(0.86f),
+        modifier = Modifier.fillMaxHeight(),
         sheetState = sheetState,
     ) {
         Column(
