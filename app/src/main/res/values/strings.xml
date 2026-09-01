@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Мой баланс</string>
+    <string name="tile_label">Добавить расход</string>
+    <string name="reminder_channel_name">Финансовые напоминания</string>
+    <string name="reminder_channel_description">Напоминания о запланированных расходах и доходах</string>
+</resources>
