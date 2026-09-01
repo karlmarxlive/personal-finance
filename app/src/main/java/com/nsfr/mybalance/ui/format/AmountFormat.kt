@@ -20,4 +20,20 @@ fun parseAmountToMinor(value: String): Long {
         .longValueExact()
 }
 
-fun amountInput(minor: Long): String = BigDecimal.valueOf(minor, 2).stripTrailingZeros().toPlainString()
+fun formatAmountInput(value: String): String {
+    val compact = value.replace(" ", "")
+    val match = AMOUNT_INPUT.matchEntire(compact) ?: return value
+    val (sign, integer, separator, fraction) = match.destructured
+    val groupedInteger = integer
+        .reversed()
+        .chunked(3)
+        .joinToString(" ")
+        .reversed()
+    return sign + groupedInteger + separator + fraction
+}
+
+fun amountInput(minor: Long): String = formatAmountInput(
+    BigDecimal.valueOf(minor, 2).stripTrailingZeros().toPlainString(),
+)
+
+private val AMOUNT_INPUT = Regex("([+-]?)(\\d*)([,.]?)(\\d*)")

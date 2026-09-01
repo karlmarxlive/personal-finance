@@ -16,7 +16,7 @@ class CsvExporterTest {
     private val category = CategoryEntity(2, "Кафе", CategoryType.EXPENSE, "restaurant", 0xFFFFC107)
 
     @Test
-    fun `csv contains bom escaped text and cyrillic`() {
+    fun `csv starts with id without bom and contains escaped cyrillic`() {
         val row = TransactionEntity(
             id = 7,
             type = TransactionType.EXPENSE,
@@ -27,8 +27,9 @@ class CsvExporterTest {
             note = "Кофе, \"большой\"\nи десерт",
         )
         val bytes = CsvExporter.export(listOf(row), listOf(account), listOf(category))
-        assertTrue(bytes.take(3).toByteArray().contentEquals(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())))
-        val text = String(bytes.drop(3).toByteArray(), StandardCharsets.UTF_8)
+        val text = String(bytes, StandardCharsets.UTF_8)
+        assertTrue(text.startsWith("\"id\",\"type\""))
+        assertFalse(text.startsWith("\uFEFF"))
         assertTrue(text.contains("\"123.45\""))
         assertTrue(text.contains("\"Карта, основная\""))
         assertTrue(text.contains("\"Кофе, \"\"большой\"\"\nи десерт\""))

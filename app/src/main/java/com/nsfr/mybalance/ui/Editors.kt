@@ -3,14 +3,20 @@ package com.nsfr.mybalance.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
@@ -28,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nsfr.mybalance.data.AccountEntity
 import com.nsfr.mybalance.data.AccountType
@@ -53,6 +61,7 @@ import com.nsfr.mybalance.data.TransactionEntity
 import com.nsfr.mybalance.data.TransactionType
 import com.nsfr.mybalance.io.CsvFilter
 import com.nsfr.mybalance.ui.format.amountInput
+import com.nsfr.mybalance.ui.format.formatAmountInput
 import com.nsfr.mybalance.ui.format.parseAmountToMinor
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -94,7 +103,7 @@ fun AccountEditorDialog(
                 }
                 OutlinedTextField(
                     balance,
-                    { balance = it },
+                    { balance = formatAmountInput(it) },
                     label = { Text(if (account == null) "Начальный баланс" else "Текущий баланс") },
                     suffix = { Text("₽") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -199,7 +208,7 @@ fun BudgetEditorDialog(
         title = { Text(category.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(amount, { amount = it }, label = { Text("Лимит на месяц") }, suffix = { Text("₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(amount, { amount = formatAmountInput(it) }, label = { Text("Лимит на месяц") }, suffix = { Text("₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 ToggleRow("Переносить остаток", carry) { carry = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -221,11 +230,12 @@ fun BudgetEditorDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionEditorSheet(
     accounts: List<AccountEntity>,
     categories: List<CategoryEntity>,
+    categoryUsage: Map<Long, Int>,
     transaction: TransactionEntity?,
     prefill: TransactionPrefill?,
     onDismiss: () -> Unit,
@@ -259,6 +269,7 @@ fun TransactionEditorSheet(
     var time by remember(transaction?.id) { mutableStateOf(initialDateTime.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))) }
     var details by remember(transaction?.id) { mutableStateOf(transaction != null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(type) {
         if (type == TransactionType.TRANSFER || type == TransactionType.ADJUSTMENT) categoryId = null
@@ -269,8 +280,19 @@ fun TransactionEditorSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxHeight(0.94f),
+        sheetState = sheetState,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(if (transaction == null) "Новая операция" else "Изменить операцию", style = MaterialTheme.typography.titleLarge)
             if (type != TransactionType.ADJUSTMENT) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -283,7 +305,7 @@ fun TransactionEditorSheet(
             }
             OutlinedTextField(
                 amount,
-                { amount = it },
+                { amount = formatAmountInput(it) },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Сумма") },
                 suffix = { Text("₽") },
@@ -295,16 +317,31 @@ fun TransactionEditorSheet(
                 ChoiceField("Куда", activeAccounts.filter { it.id != sourceId }, targetId, { it.id }, { it.name }) { targetId = it }
             } else if (type != TransactionType.ADJUSTMENT) {
                 val expected = if (type == TransactionType.EXPENSE) CategoryType.EXPENSE else CategoryType.INCOME
-                val available = categories.filter { !it.isArchived && it.type == expected }
+                val available = categoriesByUsage(categories, categoryUsage, expected)
                 Text("Категория", style = MaterialTheme.typography.labelMedium)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    available.forEach { category ->
-                        FilterChip(
-                            selected = categoryId == category.id,
-                            onClick = { categoryId = category.id },
-                            label = { Text(category.name) },
-                            leadingIcon = { Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb)) },
-                        )
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val tileWidth = (maxWidth - 12.dp) / 3
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        maxItemsInEachRow = 3,
+                    ) {
+                        available.forEach { category ->
+                            FilterChip(
+                                selected = categoryId == category.id,
+                                onClick = { categoryId = category.id },
+                                modifier = Modifier.height(56.dp).width(tileWidth),
+                                label = {
+                                    Text(
+                                        category.name,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                leadingIcon = { Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb)) },
+                            )
+                        }
                     }
                 }
             }
@@ -476,7 +513,7 @@ fun ReminderEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReminderType.entries.forEach { value -> FilterChip(type == value, { type = value }, label = { Text(value.title()) }) }
                 }
-                OutlinedTextField(amount, { amount = it }, label = { Text("Сумма") }, suffix = { Text("₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(amount, { amount = formatAmountInput(it) }, label = { Text("Сумма") }, suffix = { Text("₽") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 ChoiceField("Счёт", activeAccounts, accountId, { it.id }, { it.name }) { accountId = it }
                 ChoiceField("Категория", availableCategories, categoryId, { it.id }, { it.name }) { categoryId = it }
                 ChoiceField("Повторение", ReminderFrequency.entries, frequency, { it }, { it.title() }) { frequency = it }
@@ -547,3 +584,16 @@ private fun CategoryType.title() = if (this == CategoryType.EXPENSE) "Расхо
 fun TransactionType.title() = when (this) { TransactionType.EXPENSE -> "Расход"; TransactionType.INCOME -> "Доход"; TransactionType.TRANSFER -> "Перевод"; TransactionType.ADJUSTMENT -> "Корректировка" }
 private fun ReminderType.title() = if (this == ReminderType.EXPENSE) "Расход" else "Доход"
 private fun ReminderFrequency.title() = when (this) { ReminderFrequency.DAILY -> "Каждый день"; ReminderFrequency.WEEKLY -> "Каждую неделю"; ReminderFrequency.MONTHLY -> "Каждый месяц" }
+
+internal fun categoriesByUsage(
+    categories: List<CategoryEntity>,
+    categoryUsage: Map<Long, Int>,
+    type: CategoryType,
+): List<CategoryEntity> = categories
+    .withIndex()
+    .filter { !it.value.isArchived && it.value.type == type }
+    .sortedWith(
+        compareByDescending<IndexedValue<CategoryEntity>> { categoryUsage[it.value.id] ?: 0 }
+            .thenBy { it.index },
+    )
+    .map { it.value }

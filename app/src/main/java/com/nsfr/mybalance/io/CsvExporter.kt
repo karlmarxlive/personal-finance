@@ -70,8 +70,7 @@ object CsvExporter {
                     appendLine(fields.joinToString(",") { escape(it) })
                 }
         }
-        return byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
-            body.toByteArray(StandardCharsets.UTF_8)
+        return body.toByteArray(StandardCharsets.UTF_8)
     }
 
     private fun CsvFilter.matches(transaction: TransactionEntity): Boolean {

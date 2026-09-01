@@ -244,6 +244,10 @@ fun MyBalanceApp(
         TransactionEditorSheet(
             accounts = state.accounts,
             categories = state.categories,
+            categoryUsage = state.transactions
+                .mapNotNull { it.categoryId }
+                .groupingBy { it }
+                .eachCount(),
             transaction = editingTransaction,
             prefill = transactionPrefill,
             onDismiss = { transactionSheet = false },
