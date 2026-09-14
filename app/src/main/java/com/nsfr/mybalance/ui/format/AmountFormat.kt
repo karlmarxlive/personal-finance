@@ -51,6 +51,13 @@ object AmountVisualTransformation : VisualTransformation {
     }
 }
 
+object AmountExpressionVisualTransformation : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val formatted = Regex("[0-9]+(?:[,.][0-9]*)?").replace(text.text) { formatAmountInput(it.value) }
+        return TransformedText(AnnotatedString(formatted), AmountOffsetMapping(text.text, formatted))
+    }
+}
+
 private class AmountOffsetMapping(
     original: String,
     transformed: String,

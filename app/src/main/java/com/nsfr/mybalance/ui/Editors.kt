@@ -2,11 +2,12 @@ package com.nsfr.mybalance.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,26 +21,29 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +59,7 @@ import com.nsfr.mybalance.data.ReminderFrequency
 import com.nsfr.mybalance.data.ReminderType
 import com.nsfr.mybalance.data.TransactionEntity
 import com.nsfr.mybalance.data.TransactionType
+import com.nsfr.mybalance.domain.FinanceMath
 import com.nsfr.mybalance.io.CsvFilter
 import com.nsfr.mybalance.ui.format.AmountVisualTransformation
 import com.nsfr.mybalance.ui.format.amountInput
@@ -75,56 +80,44 @@ fun AccountEditorDialog(
     onCreate: (String, AccountType, Long, Boolean) -> Unit,
     onUpdate: (AccountEntity, Long) -> Unit,
 ) {
-    var name by remember(account?.id) { mutableStateOf(account?.name.orEmpty()) }
-    var type by remember(account?.id) { mutableStateOf(account?.type ?: AccountType.CARD) }
-    var balance by remember(account?.id) { mutableStateOf(amountInput(if (account == null) 0 else currentBalanceMinor)) }
-    var primary by remember(account?.id) { mutableStateOf(account?.isPrimary ?: false) }
-    var archived by remember(account?.id) { mutableStateOf(account?.isArchived ?: false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (account == null) "Новый счёт" else "Изменить счёт") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true)
+    var name by rememberSaveable(account?.id) { mutableStateOf(account?.name.orEmpty()) }
+    var type by rememberSaveable(account?.id) { mutableStateOf(account?.type ?: AccountType.CARD) }
+    val balance = rememberMoneyInputState(account?.id, amountInput(if (account == null) 0 else currentBalanceMinor))
+    var primary by rememberSaveable(account?.id) { mutableStateOf(account?.isPrimary ?: false) }
+    var archived by rememberSaveable(account?.id) { mutableStateOf(account?.isArchived ?: false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    MoneyEditorSheet(balance, onDismiss) {
+        Column(Modifier.fillMaxSize()) {
+            Text(if (account == null) "Новый счёт" else "Изменить счёт",
+                style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp))
+            MoneyAmountField(balance, if (account == null) "Начальный баланс" else "Текущий баланс", Modifier.padding(horizontal = 16.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AccountType.entries.forEach { value ->
-                        FilterChip(
-                            selected = type == value,
-                            onClick = { type = value },
-                            label = { Text(value.title()) },
-                            leadingIcon = { Icon(accountIcon(value), contentDescription = null) },
-                        )
+                        FilterChip(selected = type == value, onClick = { type = value }, label = { Text(value.title()) },
+                            leadingIcon = { Icon(accountIcon(value), contentDescription = null) })
                     }
                 }
-                OutlinedTextField(
-                    balance,
-                    { balance = normalizeAmountInput(it) },
-                    label = { Text(if (account == null) "Начальный баланс" else "Текущий баланс") },
-                    suffix = { Text("₽") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    visualTransformation = AmountVisualTransformation,
-                )
                 ToggleRow("Основной счёт", primary) { primary = it }
                 if (account != null) ToggleRow("Скрыть счёт", archived) { archived = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Отмена") }
+                    TextButton(onClick = {
+                        runCatching {
+                            require(name.isNotBlank()) { "Введите название счёта" }
+                            val parsed = balance.result(requirePositive = false)
+                            if (account == null) onCreate(name, type, parsed, primary)
+                            else onUpdate(account.copy(name = name.trim(), type = type, iconKey = type.name.lowercase(), isPrimary = primary, isArchived = archived), parsed)
+                            onDismiss()
+                        }.onFailure { error = it.message }
+                    }) { Text("Сохранить") }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                runCatching {
-                    require(name.isNotBlank()) { "Введите название счёта" }
-                    val parsed = parseAmountToMinor(balance)
-                    if (account == null) onCreate(name, type, parsed, primary)
-                    else onUpdate(account.copy(name = name.trim(), type = type, iconKey = type.name.lowercase(), isPrimary = primary, isArchived = archived), parsed)
-                    onDismiss()
-                }.onFailure { error = it.message }
-            }) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
+            MoneyKeyboard(balance)
+        }
+    }
 }
 
 @Composable
@@ -235,7 +228,6 @@ fun BudgetEditorDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionEditorSheet(
     accounts: List<AccountEntity>,
@@ -255,142 +247,151 @@ fun TransactionEditorSheet(
         prefill != null -> prefill.type
         else -> TransactionType.EXPENSE
     }
-    var type by remember(transaction?.id, prefill) { mutableStateOf(initialType) }
-    var amount by remember(transaction?.id, prefill) {
-        mutableStateOf(
-            when {
-                transaction != null -> amountInput(kotlin.math.abs(transaction.amountMinor))
-                prefill != null -> amountInput(prefill.amountMinor)
-                else -> ""
-            },
-        )
-    }
-    var sourceId by remember(transaction?.id, prefill) { mutableStateOf(transaction?.sourceAccountId ?: prefill?.accountId ?: defaultAccount?.id) }
-    var targetId by remember(transaction?.id) { mutableStateOf(transaction?.targetAccountId ?: activeAccounts.firstOrNull { it.id != sourceId }?.id) }
-    var categoryId by remember(transaction?.id, prefill) { mutableStateOf(transaction?.categoryId ?: prefill?.categoryId) }
-    var note by remember(transaction?.id) { mutableStateOf(transaction?.note.orEmpty()) }
+    var type by rememberSaveable(transaction?.id, prefill) { mutableStateOf(initialType) }
+    val amount = rememberMoneyInputState(transaction?.id to prefill,
+        when {
+            transaction != null -> java.math.BigDecimal.valueOf(transaction.amountMinor, 2).abs().stripTrailingZeros().toPlainString()
+            prefill != null -> amountInput(prefill.amountMinor)
+            else -> ""
+        })
+    var sourceId by rememberSaveable(transaction?.id, prefill) { mutableStateOf(transaction?.sourceAccountId ?: prefill?.accountId ?: defaultAccount?.id) }
+    var targetId by rememberSaveable(transaction?.id) { mutableStateOf(transaction?.targetAccountId ?: activeAccounts.firstOrNull { it.id != sourceId }?.id) }
+    var categoryId by rememberSaveable(transaction?.id, prefill) { mutableStateOf(transaction?.categoryId ?: prefill?.categoryId) }
+    var note by rememberSaveable(transaction?.id) { mutableStateOf(transaction?.note.orEmpty()) }
     val initialDateTime = transaction?.occurredAt?.let { java.time.Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime() } ?: LocalDateTime.now()
-    var date by remember(transaction?.id) { mutableStateOf(initialDateTime.toLocalDate().toString()) }
-    var time by remember(transaction?.id) { mutableStateOf(initialDateTime.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))) }
-    var details by remember(transaction?.id) { mutableStateOf(transaction != null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var date by rememberSaveable(transaction?.id) { mutableStateOf(initialDateTime.toLocalDate().toString()) }
+    var time by rememberSaveable(transaction?.id) { mutableStateOf(initialDateTime.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))) }
+    var details by rememberSaveable(transaction?.id) { mutableStateOf(transaction != null) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(type) {
+
+    LaunchedEffect(type, categories) {
         if (type == TransactionType.TRANSFER || type == TransactionType.ADJUSTMENT) categoryId = null
         if (type != TransactionType.TRANSFER) targetId = null
-        if (type == TransactionType.EXPENSE || type == TransactionType.INCOME) {
+        if (categories.isNotEmpty() && (type == TransactionType.EXPENSE || type == TransactionType.INCOME)) {
             val expected = if (type == TransactionType.EXPENSE) CategoryType.EXPENSE else CategoryType.INCOME
             if (categories.none { it.id == categoryId && it.type == expected }) categoryId = categories.firstOrNull { !it.isArchived && it.type == expected }?.id
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxHeight(),
-        sheetState = sheetState,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(if (transaction == null) "Новая операция" else "Изменить операцию", style = MaterialTheme.typography.titleLarge)
-            if (type != TransactionType.ADJUSTMENT) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.TRANSFER).forEach { value ->
-                        FilterChip(type == value, { type = value }, label = { Text(value.title()) })
+    MoneyEditorSheet(amount, onDismiss) {
+        Column(Modifier.fillMaxSize()) {
+            Text(if (transaction == null) "Новая операция" else "Изменить операцию",
+                style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp))
+            MoneyAmountField(amount, "Сумма", Modifier.padding(horizontal = 16.dp))
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (type != TransactionType.ADJUSTMENT) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.TRANSFER).forEach { value ->
+                            FilterChip(type == value, { type = value }, label = { Text(value.title()) })
+                        }
                     }
+                } else {
+                    AssistChip(onClick = {}, label = { Text("Корректировка счёта") })
                 }
-            } else {
-                AssistChip(onClick = {}, label = { Text("Корректировка счёта") })
-            }
-            OutlinedTextField(
-                amount,
-                { amount = normalizeAmountInput(it) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Сумма") },
-                suffix = { Text("₽") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                visualTransformation = AmountVisualTransformation,
-            )
-            ChoiceField("Счёт", activeAccounts, sourceId, { it.id }, { it.name }) { sourceId = it }
-            if (type == TransactionType.TRANSFER) {
-                ChoiceField("Куда", activeAccounts.filter { it.id != sourceId }, targetId, { it.id }, { it.name }) { targetId = it }
-            } else if (type != TransactionType.ADJUSTMENT) {
-                val expected = if (type == TransactionType.EXPENSE) CategoryType.EXPENSE else CategoryType.INCOME
-                val available = categoriesByUsage(categories, categoryUsage, expected)
-                Text("Категория", style = MaterialTheme.typography.labelMedium)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    available.chunked(3).forEach { rowCategories ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            rowCategories.forEach { category ->
-                                FilterChip(
-                                    selected = categoryId == category.id,
-                                    onClick = { categoryId = category.id },
-                                    modifier = Modifier.height(64.dp).weight(1f),
-                                    label = {
-                                        Text(
-                                            category.name,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    leadingIcon = { Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb)) },
-                                )
-                            }
-                            repeat(3 - rowCategories.size) {
-                                Spacer(Modifier.weight(1f))
+                ChoiceField("Счёт", activeAccounts, sourceId, { it.id }, { it.name }) { sourceId = it }
+                if (type == TransactionType.TRANSFER) {
+                    ChoiceField("Куда", activeAccounts.filter { it.id != sourceId }, targetId, { it.id }, { it.name }) { targetId = it }
+                } else if (type != TransactionType.ADJUSTMENT) {
+                    val expected = if (type == TransactionType.EXPENSE) CategoryType.EXPENSE else CategoryType.INCOME
+                    val available = categoriesByUsage(categories, categoryUsage, expected)
+                    Text("Категория", style = MaterialTheme.typography.labelMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        available.chunked(3).forEach { rowCategories ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                rowCategories.forEach { category ->
+                                    FilterChip(
+                                        selected = categoryId == category.id,
+                                        onClick = { categoryId = category.id },
+                                        modifier = Modifier.height(64.dp).weight(1f),
+                                        label = {
+                                            Text(
+                                                category.name,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        leadingIcon = { Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb)) },
+                                    )
+                                }
+                                repeat(3 - rowCategories.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
                 }
-            }
-            TextButton(onClick = { details = !details }) { Text(if (details) "Скрыть детали" else "Добавить дату и заметку") }
-            if (details) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(date, { date = it }, Modifier.weight(1f), label = { Text("Дата") }, placeholder = { Text("ГГГГ-ММ-ДД") }, singleLine = true)
-                    OutlinedTextField(time, { time = it }, Modifier.weight(0.7f), label = { Text("Время") }, placeholder = { Text("ЧЧ:ММ") }, singleLine = true)
-                }
-                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Заметка") }, maxLines = 3)
-            }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                if (transaction != null && onDelete != null) {
-                    OutlinedButton(onClick = { onDelete(transaction); onDismiss() }) {
-                        Icon(Icons.Rounded.Delete, null)
-                        Text("Удалить")
+                TextButton(onClick = { details = !details }) { Text(if (details) "Скрыть детали" else "Добавить дату и заметку") }
+                if (details) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val formattedDate = LocalDate.parse(date).format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+                        Box(Modifier.weight(1f)) {
+                            OutlinedTextField(
+                                value = formattedDate,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Дата") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+                            )
+                            Box(Modifier.matchParentSize().testTag("operationDate")
+                                .semantics { contentDescription = "Дата: $formattedDate" }
+                                .clickable(role = Role.Button) { amount.hideKeyboard(); showDatePicker = true })
+                        }
+                        OutlinedTextField(time, { time = it }, Modifier.weight(0.7f), label = { Text("Время") }, placeholder = { Text("ЧЧ:ММ") }, singleLine = true)
                     }
+                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Заметка") }, maxLines = 3)
                 }
-                OutlinedButton(onClick = onDismiss) { Text("Отмена") }
-                androidx.compose.material3.Button(onClick = {
-                    runCatching {
-                        val parsed = parseAmountToMinor(amount)
-                        val occurred = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                        val signedAmount = if (type == TransactionType.ADJUSTMENT && (transaction?.amountMinor ?: 0L) < 0) -parsed else parsed
-                        onSave(
-                            (transaction ?: TransactionEntity(type = type, amountMinor = signedAmount, sourceAccountId = requireNotNull(sourceId), occurredAt = occurred)).copy(
-                                type = type,
-                                amountMinor = signedAmount,
-                                sourceAccountId = requireNotNull(sourceId),
-                                targetAccountId = if (type == TransactionType.TRANSFER) targetId else null,
-                                categoryId = if (type == TransactionType.EXPENSE || type == TransactionType.INCOME) categoryId else null,
-                                occurredAt = occurred,
-                                note = note.trim(),
-                            ),
-                        )
-                        onDismiss()
-                    }.onFailure { error = it.message ?: "Проверьте заполненные поля" }
-                }) { Text("Сохранить") }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    if (transaction != null && onDelete != null) {
+                        OutlinedButton(onClick = { onDelete(transaction); onDismiss() }) {
+                            Icon(Icons.Rounded.Delete, null)
+                            Text("Удалить")
+                        }
+                    }
+                    OutlinedButton(onClick = onDismiss) { Text("Отмена") }
+                    androidx.compose.material3.Button(onClick = {
+                        runCatching {
+                            val parsed = amount.result(requirePositive = true)
+                            val occurred = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            val signedAmount = if (type == TransactionType.ADJUSTMENT && (transaction?.amountMinor ?: 0L) < 0) -parsed else parsed
+                            val saved = (transaction ?: TransactionEntity(type = type, amountMinor = signedAmount, sourceAccountId = requireNotNull(sourceId), occurredAt = occurred)).copy(
+                                    type = type,
+                                    amountMinor = signedAmount,
+                                    sourceAccountId = requireNotNull(sourceId),
+                                    targetAccountId = if (type == TransactionType.TRANSFER) targetId else null,
+                                    categoryId = if (type == TransactionType.EXPENSE || type == TransactionType.INCOME) categoryId else null,
+                                    occurredAt = occurred,
+                                    note = note.trim(),
+                                )
+                            FinanceMath.validateTransaction(saved)
+                            onSave(saved)
+                            onDismiss()
+                        }.onFailure { error = it.message ?: "Проверьте заполненные поля" }
+                    }) { Text("Сохранить") }
+                }
             }
+            MoneyKeyboard(amount, requirePositive = true)
         }
+    }
+    if (showDatePicker) {
+        OperationDatePicker(LocalDate.parse(date), onSelect = {
+            date = it.toString()
+            showDatePicker = false
+        }, onDismiss = { showDatePicker = false })
     }
 }
 

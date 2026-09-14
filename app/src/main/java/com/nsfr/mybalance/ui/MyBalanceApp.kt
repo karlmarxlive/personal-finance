@@ -125,11 +125,11 @@ fun MyBalanceApp(
     onRequestNotificationPermission: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(MainTab.FEED) }
-    var transactionSheet by remember { mutableStateOf(false) }
-    var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
-    var transactionPrefill by remember { mutableStateOf<TransactionPrefill?>(null) }
-    var showAccountEditor by remember { mutableStateOf(false) }
-    var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var transactionSheet by rememberSaveable { mutableStateOf(false) }
+    var editingTransaction by rememberSaveable(stateSaver = EditingTransactionSaver) { mutableStateOf<TransactionEntity?>(null) }
+    var transactionPrefill by rememberSaveable(stateSaver = TransactionPrefillSaver) { mutableStateOf<TransactionPrefill?>(null) }
+    var showAccountEditor by rememberSaveable { mutableStateOf(false) }
+    var editingAccount by rememberSaveable(stateSaver = EditingAccountSaver) { mutableStateOf<AccountEntity?>(null) }
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var showCategoryEditor by remember { mutableStateOf(false) }
     var editingBudgetCategory by remember { mutableStateOf<CategoryEntity?>(null) }
