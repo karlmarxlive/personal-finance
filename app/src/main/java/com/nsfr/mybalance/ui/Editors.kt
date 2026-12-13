@@ -409,21 +409,27 @@ fun ExportDialog(
     onDismiss: () -> Unit,
     onSave: (CsvFilter) -> Unit,
     onShare: (CsvFilter) -> Unit,
+    initialFrom: LocalDate = LocalDate.now().withDayOfMonth(1),
+    initialTo: LocalDate = LocalDate.now(),
 ) {
     var filtered by remember { mutableStateOf(false) }
-    var from by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
-    var to by remember { mutableStateOf(LocalDate.now().toString()) }
+    var from by remember { mutableStateOf(initialFrom) }
+    var to by remember { mutableStateOf(initialTo) }
+    var pickingBound by remember { mutableStateOf<ExportDateBound?>(null) }
     var accountId by remember { mutableStateOf<Long?>(null) }
     var categoryId by remember { mutableStateOf<Long?>(null) }
     var type by remember { mutableStateOf<TransactionType?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Производное от дат: сбрасывается автоматически, как только даты становятся корректными.
+    val rangeError = if (filtered) exportRangeError(from, to) else null
 
     fun filter(): CsvFilter {
         if (!filtered) return CsvFilter()
+        rangeError?.let { throw IllegalArgumentException(it) }
         val zone = ZoneId.systemDefault()
         return CsvFilter(
-            fromInclusive = LocalDate.parse(from).atStartOfDay(zone).toInstant().toEpochMilli(),
-            toExclusive = LocalDate.parse(to).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            fromInclusive = from.atStartOfDay(zone).toInstant().toEpochMilli(),
+            toExclusive = to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
             accountId = accountId,
             categoryId = categoryId,
             type = type,
@@ -438,9 +444,10 @@ fun ExportDialog(
                 ToggleRow("Использовать фильтры", filtered) { filtered = it }
                 if (filtered) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(from, { from = it }, Modifier.weight(1f), label = { Text("С даты") })
-                        OutlinedTextField(to, { to = it }, Modifier.weight(1f), label = { Text("По дату") })
+                        CalendarDateField("С даты", from, Modifier.weight(1f), "exportFrom") { pickingBound = ExportDateBound.FROM }
+                        CalendarDateField("По дату", to, Modifier.weight(1f), "exportTo") { pickingBound = ExportDateBound.TO }
                     }
+                    rangeError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("exportRangeError")) }
                     NullableChoiceField("Счёт", accounts.filterNot { it.isArchived }, accountId, { it.id }, { it.name }) { accountId = it }
                     NullableChoiceField("Категория", categories.filterNot { it.isArchived }, categoryId, { it.id }, { it.name }) { categoryId = it }
                     NullableChoiceField("Тип", TransactionType.entries, type, { it }, { it.title() }) { type = it }
@@ -450,12 +457,50 @@ fun ExportDialog(
         },
         confirmButton = {
             Row {
-                TextButton(onClick = { runCatching { onShare(filter()); onDismiss() }.onFailure { error = it.message } }) { Text("Отправить") }
-                TextButton(onClick = { runCatching { onSave(filter()); onDismiss() }.onFailure { error = it.message } }) { Text("Сохранить") }
+                TextButton(enabled = rangeError == null, onClick = { runCatching { onShare(filter()); onDismiss() }.onFailure { error = it.message } }) { Text("Отправить") }
+                TextButton(enabled = rangeError == null, onClick = { runCatching { onSave(filter()); onDismiss() }.onFailure { error = it.message } }) { Text("Сохранить") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
+
+    pickingBound?.let { bound ->
+        val label = if (bound == ExportDateBound.FROM) "С даты" else "По дату"
+        OperationDatePicker(
+            date = if (bound == ExportDateBound.FROM) from else to,
+            onSelect = { picked ->
+                if (bound == ExportDateBound.FROM) from = picked else to = picked
+                error = null
+                pickingBound = null
+            },
+            onDismiss = { pickingBound = null },
+            title = label,
+        )
+    }
+}
+
+private enum class ExportDateBound { FROM, TO }
+
+/** Период CSV: «С» не может быть позже «По». Возвращает текст ошибки или null. */
+internal fun exportRangeError(from: LocalDate, to: LocalDate): String? =
+    if (from.isAfter(to)) "Дата «С» не может быть позже даты «По»" else null
+
+/**
+ * Поле даты для периода CSV: открывает тот же календарь, что и дата операции.
+ * Кнопка, а не read-only TextField: так же, как выбор счёта/категории в этом диалоге.
+ */
+@Composable
+private fun CalendarDateField(
+    label: String,
+    date: LocalDate,
+    modifier: Modifier,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val formatted = date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+    OutlinedButton(onClick = onClick, modifier = modifier.testTag(testTag)) {
+        Text("$label: $formatted", maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

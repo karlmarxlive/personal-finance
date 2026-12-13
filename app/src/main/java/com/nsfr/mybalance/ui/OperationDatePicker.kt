@@ -22,16 +22,24 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** LocalDate throughout: selecting a day must not shift it through UTC. */
+/**
+ * Календарь выбора одной даты (без времени). Используется для даты операции и для периода CSV.
+ * LocalDate throughout: selecting a day must not shift it through UTC.
+ */
 @Composable
-internal fun OperationDatePicker(date: LocalDate, onSelect: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+internal fun OperationDatePicker(
+    date: LocalDate,
+    onSelect: (LocalDate) -> Unit,
+    onDismiss: () -> Unit,
+    title: String = "Дата операции",
+) {
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(date).toString()) }
     var choosingYear by rememberSaveable { mutableStateOf(false) }
     val month = YearMonth.parse(monthText)
     val locale = Locale.forLanguageTag("ru-RU")
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Дата операции") },
+        title = { Text(title) },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
