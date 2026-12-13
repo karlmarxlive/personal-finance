@@ -11,6 +11,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
@@ -19,6 +20,10 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.nsfr.mybalance.drive.DriveAuthOutcome
+import com.nsfr.mybalance.drive.DriveExportScheduler
+import com.nsfr.mybalance.drive.GoogleDriveAuth
 import com.nsfr.mybalance.io.CsvFilter
 import com.nsfr.mybalance.system.QuickAddTileService
 import com.nsfr.mybalance.system.ReminderScheduler
@@ -29,6 +34,7 @@ import com.nsfr.mybalance.ui.theme.MyBalanceTheme
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val applicationContainer get() = application as MyBalanceApplication
@@ -37,6 +43,7 @@ class MainActivity : ComponentActivity() {
             applicationContainer.financeRepository,
             applicationContainer.settingsRepository,
             ReminderScheduler(this),
+            DriveExportScheduler(this),
         )
     }
 
@@ -66,6 +73,16 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val driveConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        lifecycleScope.launch {
+            when (val outcome = GoogleDriveAuth.fromConsentResult(this@MainActivity, result.resultCode, result.data)) {
+                is DriveAuthOutcome.Authorized -> viewModel.onDriveConnected()
+                is DriveAuthOutcome.Failed -> viewModel.onDriveError(outcome.message)
+                is DriveAuthOutcome.ConsentRequired -> viewModel.onDriveError("Не удалось завершить вход в Google Drive")
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -87,6 +104,7 @@ class MainActivity : ComponentActivity() {
                     onRestoreDismiss = { restoreBytes = null },
                     onRequestTile = { requestQuickSettingsTile() },
                     onRequestNotificationPermission = { requestNotificationPermission() },
+                    onConnectDrive = { connectDrive() },
                 )
             }
         }
@@ -153,6 +171,18 @@ class MainActivity : ComponentActivity() {
             mainExecutor,
         ) { }
         viewModel.setTilePrompted()
+    }
+
+    private fun connectDrive() {
+        lifecycleScope.launch {
+            when (val outcome = GoogleDriveAuth.authorize(this@MainActivity)) {
+                is DriveAuthOutcome.Authorized -> viewModel.onDriveConnected()
+                is DriveAuthOutcome.ConsentRequired -> driveConsent.launch(
+                    IntentSenderRequest.Builder(outcome.intentSender).build(),
+                )
+                is DriveAuthOutcome.Failed -> viewModel.onDriveError(outcome.message)
+            }
+        }
     }
 
     private fun requestNotificationPermission() {

@@ -124,6 +124,7 @@ fun MyBalanceApp(
     onRestoreDismiss: () -> Unit,
     onRequestTile: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onConnectDrive: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(MainTab.FEED) }
     var transactionSheet by rememberSaveable { mutableStateOf(false) }
@@ -233,6 +234,9 @@ fun MyBalanceApp(
                 onAddReminder = { onRequestNotificationPermission(); editingReminder = null; showReminderEditor = true },
                 onEditReminder = { editingReminder = it; showReminderEditor = true },
                 onDeleteReminder = viewModel::deleteReminder,
+                onConnectDrive = onConnectDrive,
+                onAutoDriveChange = viewModel::setAutoDriveExport,
+                onExportDriveNow = viewModel::exportDriveNow,
             )
         }
     }
@@ -592,6 +596,9 @@ private fun MoreScreen(
     onAddReminder: () -> Unit,
     onEditReminder: (ReminderEntity) -> Unit,
     onDeleteReminder: (ReminderEntity) -> Unit,
+    onConnectDrive: () -> Unit,
+    onAutoDriveChange: (Boolean) -> Unit,
+    onExportDriveNow: () -> Unit,
 ) {
     LazyColumn(
         modifier.fillMaxSize(),
@@ -608,6 +615,15 @@ private fun MoreScreen(
                 SmallActionCard(Icons.Rounded.Backup, "Копия", onBackup, Modifier.weight(1f))
                 SmallActionCard(Icons.Rounded.Restore, "Восстановить", onRestore, Modifier.weight(1f))
             }
+        }
+        item { SectionTitle("Google Drive") }
+        item {
+            DriveExportCard(
+                drive = state.settings.drive,
+                onAutoChange = onAutoDriveChange,
+                onConnect = onConnectDrive,
+                onExportNow = onExportDriveNow,
+            )
         }
         item { SectionTitle("Аналитика") }
         item { AnalyticsPanel(state) }

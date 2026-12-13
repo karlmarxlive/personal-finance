@@ -14,6 +14,7 @@ import com.nsfr.mybalance.data.ReminderEntity
 import com.nsfr.mybalance.data.SettingsRepository
 import com.nsfr.mybalance.data.TransactionEntity
 import com.nsfr.mybalance.data.UserSettings
+import com.nsfr.mybalance.drive.DriveExportScheduler
 import com.nsfr.mybalance.io.BackupService
 import com.nsfr.mybalance.io.CsvExporter
 import com.nsfr.mybalance.io.CsvFilter
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -50,6 +52,7 @@ class FinanceViewModel(
     private val repository: FinanceRepository,
     private val settingsRepository: SettingsRepository,
     private val reminderScheduler: ReminderScheduler,
+    private val driveExportScheduler: DriveExportScheduler,
 ) : ViewModel() {
     private val selectedMonth = MutableStateFlow(YearMonth.now())
     private val budgetAlerts = MutableStateFlow<List<BudgetAlert>>(emptyList())
@@ -127,6 +130,25 @@ class FinanceViewModel(
 
     fun setTilePrompted() = launchAction { settingsRepository.setTilePrompted(true) }
 
+    fun setAutoDriveExport(enabled: Boolean) = launchAction {
+        settingsRepository.setDriveAutoEnabled(enabled)
+        driveExportScheduler.setAutoEnabled(enabled)
+    }
+
+    fun exportDriveNow() {
+        driveExportScheduler.runNow()
+    }
+
+    /** Вход в Google Drive подтверждён: сбрасываем ошибку и, если автовыгрузка включена, догоняем периоды. */
+    fun onDriveConnected() = launchAction {
+        settingsRepository.markDriveConnected()
+        if (settingsRepository.settings.first().drive.autoEnabled) driveExportScheduler.runCatchUp()
+    }
+
+    fun onDriveError(message: String) = launchAction {
+        settingsRepository.recordDriveAttempt(period = null, at = System.currentTimeMillis(), error = message)
+    }
+
     fun consumeBudgetAlert() {
         budgetAlerts.value = budgetAlerts.value.drop(1)
     }
@@ -172,10 +194,11 @@ class FinanceViewModel(
         private val repository: FinanceRepository,
         private val settingsRepository: SettingsRepository,
         private val reminderScheduler: ReminderScheduler,
+        private val driveExportScheduler: DriveExportScheduler,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return FinanceViewModel(repository, settingsRepository, reminderScheduler) as T
+            return FinanceViewModel(repository, settingsRepository, reminderScheduler, driveExportScheduler) as T
         }
     }
 }
