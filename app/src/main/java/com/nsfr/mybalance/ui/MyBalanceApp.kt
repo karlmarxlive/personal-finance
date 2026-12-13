@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nsfr.mybalance.data.AccountEntity
 import com.nsfr.mybalance.data.BudgetStatus
+import com.nsfr.mybalance.data.BudgetTotals
 import com.nsfr.mybalance.data.CategoryEntity
 import com.nsfr.mybalance.data.CategoryType
 import com.nsfr.mybalance.data.ReminderEntity
@@ -470,7 +471,7 @@ private fun BudgetsScreen(
     onMonth: (YearMonth) -> Unit,
     onCategory: (CategoryEntity) -> Unit,
 ) {
-    val categories = state.categories.filter { !it.isArchived && it.type == CategoryType.EXPENSE }
+    val categories = FinanceMath.budgetCategories(state.categories)
     val budgets = state.budgets.associateBy { it.categoryId }
     LazyColumn(
         modifier.fillMaxSize(),
@@ -479,6 +480,11 @@ private fun BudgetsScreen(
     ) {
         item { Text("Бюджеты", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
         item { MonthSelector(state.selectedMonth, onMonth) }
+        item {
+            BudgetTotalsSummary(
+                FinanceMath.budgetTotals(state.categories, state.budgets, state.transactions, state.selectedMonth),
+            )
+        }
         item { Text("Нажмите на категорию, чтобы задать месячный лимит.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(categories, key = { it.id }) { category ->
             val budget = budgets[category.id]
@@ -508,6 +514,27 @@ private fun BudgetsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BudgetTotalsSummary(totals: BudgetTotals) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MetricCard("Общий бюджет", formatRubles(totals.budgetMinor), Yellow, Modifier.weight(1f))
+            MetricCard("Общие траты", formatRubles(totals.spentMinor), ExpenseRed, Modifier.weight(1f))
+        }
+        Text(
+            "Остаток: ${formatRubles(totals.remainingMinor)}",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (totals.remainingMinor < 0) ExpenseRed else MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            "Остаток считается по категориям с лимитом",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

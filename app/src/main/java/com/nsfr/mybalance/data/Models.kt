@@ -139,6 +139,18 @@ data class BudgetStatus(
     val progress: Float,
 )
 
+/**
+ * Итоги вкладки «Бюджеты» за месяц. [spentMinor] — расходы по всем видимым категориям (включая без лимита),
+ * [budgetedSpentMinor] — расходы только по категориям с лимитом; остаток считается от них.
+ */
+data class BudgetTotals(
+    val budgetMinor: Long,
+    val spentMinor: Long,
+    val budgetedSpentMinor: Long,
+) {
+    val remainingMinor: Long get() = budgetMinor - budgetedSpentMinor
+}
+
 data class MonthlyTotals(
     val incomeMinor: Long,
     val expenseMinor: Long,

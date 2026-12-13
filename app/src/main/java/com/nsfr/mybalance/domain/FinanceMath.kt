@@ -3,8 +3,11 @@ package com.nsfr.mybalance.domain
 import com.nsfr.mybalance.data.AccountEntity
 import com.nsfr.mybalance.data.BudgetEntity
 import com.nsfr.mybalance.data.BudgetStatus
+import com.nsfr.mybalance.data.BudgetTotals
 import com.nsfr.mybalance.data.CarryoverMode
+import com.nsfr.mybalance.data.CategoryEntity
 import com.nsfr.mybalance.data.CategoryTotal
+import com.nsfr.mybalance.data.CategoryType
 import com.nsfr.mybalance.data.MonthTotal
 import com.nsfr.mybalance.data.MonthlyTotals
 import com.nsfr.mybalance.data.TransactionEntity
@@ -89,6 +92,36 @@ object FinanceMath {
             spent.toFloat() / effective.toFloat()
         }
         return BudgetStatus(budget, effective, spent, effective - spent, progress)
+    }
+
+    /** Категории, которые показывает вкладка «Бюджеты»: не архивные расходные. По ним считаются и итоги. */
+    fun budgetCategories(categories: List<CategoryEntity>): List<CategoryEntity> =
+        categories.filter { !it.isArchived && it.type == CategoryType.EXPENSE }
+
+    /**
+     * Итоги вкладки «Бюджеты» за месяц, только по видимым категориям (см. [budgetCategories]):
+     * - бюджет — сумма эффективных лимитов с учётом переноса остатка;
+     * - траты — расходы месяца по всем видимым категориям, в том числе без лимита;
+     * - траты по категориям с лимитом — от них считается остаток.
+     */
+    fun budgetTotals(
+        categories: List<CategoryEntity>,
+        budgets: List<BudgetEntity>,
+        transactions: List<TransactionEntity>,
+        month: YearMonth,
+    ): BudgetTotals {
+        val visibleIds = budgetCategories(categories).mapTo(hashSetOf()) { it.id }
+        val statuses = budgets
+            .filter { it.categoryId in visibleIds }
+            .map { budgetStatus(it, month, transactions) }
+        val spentMinor = categoryExpenses(transactions, month)
+            .filter { it.categoryId in visibleIds }
+            .sumOf { it.amountMinor }
+        return BudgetTotals(
+            budgetMinor = statuses.sumOf { it.effectiveLimitMinor },
+            spentMinor = spentMinor,
+            budgetedSpentMinor = statuses.sumOf { it.spentMinor },
+        )
     }
 
     fun categorySpend(transactions: List<TransactionEntity>, categoryId: Long, month: YearMonth): Long =
