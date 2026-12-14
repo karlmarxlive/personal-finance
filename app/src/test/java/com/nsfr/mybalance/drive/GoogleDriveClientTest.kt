@@ -1,6 +1,7 @@
 package com.nsfr.mybalance.drive
 
 import java.nio.charset.StandardCharsets
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -8,10 +9,12 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -116,13 +119,118 @@ class GoogleDriveClientTest {
     fun `missing file is created with a single multipart request`() {
         val calls = mutableListOf<String>()
         val client = clientRecording(calls) { request ->
-            if (request.method == "GET") """{"files":[]}""" else """{"id":"file-new"}"""
+            if (request.method == "GET") """{"files":[]}""" else """{"id":"file-new","parents":["folder-1"]}"""
         }
 
         val id = client.upsertFile("token", "folder-1", "x.csv", "\"id\"\n".toByteArray())
 
         assertEquals("file-new", id)
         assertEquals(listOf("GET /drive/v3/files", "POST /upload/drive/v3/files"), calls)
+    }
+
+    @Test
+    fun `folder search is scoped to the parent and ignores trashed folders and files`() {
+        val calls = mutableListOf<Call>()
+        val client = clientCapturing(calls) { call ->
+            if (call.method == "GET") """{"files":[]}""" else """{"id":"folder-1"}"""
+        }
+
+        client.ensureFolderPath("token", listOf("Мои финансы"))
+
+        val search = calls.first()
+        assertEquals("GET", search.method)
+        assertEquals(
+            "mimeType = 'application/vnd.google-apps.folder' and name = 'Мои финансы' and 'root' in parents and trashed = false",
+            search.url.queryParameter("q"),
+        )
+        assertEquals("createdTime", search.url.queryParameter("orderBy"))
+    }
+
+    @Test
+    fun `a deleted folder is not reused and a new folder is created in its place`() {
+        val calls = mutableListOf<Call>()
+        var created = 0
+        val client = clientCapturing(calls) { call ->
+            if (call.method == "GET") """{"files":[]}""" else """{"id":"folder-${++created}"}"""
+        }
+
+        val id = client.ensureFolderPath("token", listOf("Мои финансы", "exports"))
+
+        assertEquals("folder-2", id)
+        assertEquals(listOf("GET", "POST", "GET", "POST"), calls.map { it.method })
+        // Папка «Мои финансы» не найдена (в корзине или удалена), поэтому создаётся заново в корне.
+        assertTrue(calls[1].body.contains("\"parents\":[\"root\"]"))
+        // «exports» ищется уже внутри новой папки, а не в старой.
+        assertEquals(
+            "mimeType = 'application/vnd.google-apps.folder' and name = 'exports' and 'folder-1' in parents and trashed = false",
+            calls[2].url.queryParameter("q"),
+        )
+        assertTrue(calls[3].body.contains("\"parents\":[\"folder-1\"]"))
+    }
+
+    @Test
+    fun `file lookup stays inside its folder and skips folders`() {
+        val calls = mutableListOf<Call>()
+        val client = clientCapturing(calls) { call ->
+            if (call.method == "GET") """{"files":[]}""" else """{"id":"file-new","parents":["folder-1"]}"""
+        }
+
+        client.upsertFile("token", "folder-1", "x.csv", "\"id\"\n".toByteArray())
+
+        assertEquals(
+            "name = 'x.csv' and 'folder-1' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false",
+            calls.first().url.queryParameter("q"),
+        )
+    }
+
+    @Test
+    fun `upload names the target folder as parent in its metadata`() {
+        val calls = mutableListOf<Call>()
+        val client = clientCapturing(calls) { call ->
+            if (call.method == "GET") """{"files":[]}""" else """{"id":"file-new","parents":["folder-1"]}"""
+        }
+
+        client.upsertFile("token", "folder-1", "x.csv", "\"id\"\n".toByteArray())
+
+        val upload = calls.last()
+        assertEquals("multipart", upload.url.queryParameter("uploadType"))
+        // Поля проверяются по отдельности: org.json экранирует «/» в text/csv, точная строка с ним не совпадёт.
+        assertTrue(upload.body.contains("\"name\":\"x.csv\""))
+        assertTrue(upload.body.contains("\"parents\":[\"folder-1\"]"))
+        assertEquals(1, calls.count { it.method == "POST" })
+    }
+
+    @Test
+    fun `a file Drive created outside the folder is moved into it`() {
+        val calls = mutableListOf<Call>()
+        val client = clientCapturing(calls) { call ->
+            when (call.method) {
+                "GET" -> """{"files":[]}"""
+                "POST" -> """{"id":"file-new","parents":["root"]}"""
+                else -> """{"id":"file-new","parents":["folder-1"]}"""
+            }
+        }
+
+        val id = client.upsertFile("token", "folder-1", "x.csv", "\"id\"\n".toByteArray())
+
+        assertEquals("file-new", id)
+        val move = calls.last()
+        assertEquals("PATCH", move.method)
+        assertEquals("/drive/v3/files/file-new", move.url.encodedPath)
+        assertEquals("folder-1", move.url.queryParameter("addParents"))
+        assertEquals("root", move.url.queryParameter("removeParents"))
+    }
+
+    @Test
+    fun `a file already in the folder is not moved again`() {
+        val calls = mutableListOf<Call>()
+        val client = clientCapturing(calls) { call ->
+            if (call.method == "GET") """{"files":[]}""" else """{"id":"file-new","parents":["folder-1"]}"""
+        }
+
+        client.upsertFile("token", "folder-1", "x.csv", "\"id\"\n".toByteArray())
+
+        assertEquals(listOf("GET", "POST"), calls.map { it.method })
     }
 
     @Test
@@ -165,6 +273,18 @@ class GoogleDriveClientTest {
         GoogleDriveClient(http { request ->
             calls += "${request.method} ${request.url.encodedPath}"
             response(request, 200, reply(request))
+        })
+
+    /** Один запрос целиком: метод, URL с параметрами и тело, чтобы проверять q, parents и addParents. */
+    private class Call(val method: String, val url: HttpUrl, val body: String)
+
+    private fun clientCapturing(calls: MutableList<Call>, reply: (Call) -> String) =
+        GoogleDriveClient(http { request ->
+            val buffer = Buffer()
+            request.body?.writeTo(buffer)
+            val call = Call(request.method, request.url, buffer.readUtf8())
+            calls += call
+            response(request, 200, reply(call))
         })
 
     private fun http(handler: (Request) -> Response): OkHttpClient = OkHttpClient.Builder()

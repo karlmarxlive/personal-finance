@@ -73,6 +73,14 @@ class DriveExportRunnerTest {
     }
 
     @Test
+    fun `uploads go to the export folder inside the app folder, not to the drive root`() = runTest {
+        runner().run(manual = true, attempt = 0)
+
+        assertEquals(listOf(listOf("Мои финансы", "exports")), drive.folderPaths)
+        assertEquals(listOf("folder-Мои финансы/exports"), drive.uploadFolderIds)
+    }
+
+    @Test
     fun `manual run exports only the transactions of the period`() = runTest {
         runner().run(manual = true, attempt = 0)
 
@@ -347,12 +355,20 @@ private class FakeDrive : DriveFiles {
 
     fun content(name: String): String = files.getValue(name)
 
-    override fun ensureFolderPath(accessToken: String, names: List<String>): String = "folder"
+    /** Пути папок, которые раннер запросил, и папка, в которую ушла каждая загрузка. */
+    val folderPaths = mutableListOf<List<String>>()
+    val uploadFolderIds = mutableListOf<String>()
+
+    override fun ensureFolderPath(accessToken: String, names: List<String>): String {
+        folderPaths += names
+        return "folder-" + names.joinToString("/")
+    }
 
     override fun upsertFile(accessToken: String, folderId: String, name: String, content: ByteArray): String {
         failWith(name)?.let { throw it }
         uploads++
         uploadedNames += name
+        uploadFolderIds += folderId
         files[name] = String(content, Charsets.UTF_8)
         return name
     }

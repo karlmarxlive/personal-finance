@@ -21,7 +21,10 @@ class DriveApiException(val code: Int, message: String, val reason: String? = nu
  */
 class GoogleDriveClient(private val http: OkHttpClient = defaultHttpClient()) : DriveFiles {
 
-    /** Возвращает id вложенной папки по цепочке имён от корня Drive, создавая недостающие. */
+    /**
+     * Возвращает id вложенной папки по цепочке имён от корня Drive, создавая недостающие.
+     * Id не кэшируется: каждый запуск ищет папку заново, поэтому удалённая в корзину папка пересоздаётся сама.
+     */
     override fun ensureFolderPath(accessToken: String, names: List<String>): String {
         var parentId = ROOT
         for (name in names) {
@@ -52,10 +55,12 @@ class GoogleDriveClient(private val http: OkHttpClient = defaultHttpClient()) : 
     )
 
     private fun findFirstId(accessToken: String, query: String): String? {
+        // Самый старый совпадающий файл: при дублях выбор не меняется от запуска к запуску.
         val url = "$API/files".toHttpUrl().newBuilder()
             .addQueryParameter("q", query)
             .addQueryParameter("fields", "files(id,name)")
             .addQueryParameter("spaces", "drive")
+            .addQueryParameter("orderBy", "createdTime")
             .build()
         val body = execute(Request.Builder().url(url).header(AUTHORIZATION, bearer(accessToken)).get().build())
         val files = JSONObject(body).getJSONArray("files")
@@ -86,14 +91,37 @@ class GoogleDriveClient(private val http: OkHttpClient = defaultHttpClient()) : 
         val body = multipartRelatedBody(boundary, metadata, content, CSV_MIME)
         val url = "$UPLOAD/files".toHttpUrl().newBuilder()
             .addQueryParameter("uploadType", "multipart")
-            .addQueryParameter("fields", "id")
+            .addQueryParameter("fields", "id,parents")
             .build()
         val request = Request.Builder()
             .url(url)
             .header(AUTHORIZATION, bearer(accessToken))
             .post(body.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
             .build()
-        return JSONObject(execute(request)).getString("id")
+        val created = JSONObject(execute(request))
+        val id = created.getString("id")
+        ensureInFolder(accessToken, id, folderId, created.optJSONArray("parents"))
+        return id
+    }
+
+    /**
+     * Проверяет, что созданный файл лежит в нужной папке. Если Drive вернул другого родителя (например, корень «Мой диск»),
+     * переносим файл в папку. Без этого файл молча остался бы в корне.
+     */
+    private fun ensureInFolder(accessToken: String, fileId: String, folderId: String, parents: JSONArray?) {
+        val current = parents?.let { array -> List(array.length()) { array.getString(it) } }.orEmpty()
+        if (folderId in current) return
+        val url = "$API/files/$fileId".toHttpUrl().newBuilder()
+            .addQueryParameter("addParents", folderId)
+            .apply { if (current.isNotEmpty()) addQueryParameter("removeParents", current.joinToString(",")) }
+            .addQueryParameter("fields", "id,parents")
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header(AUTHORIZATION, bearer(accessToken))
+            .patch("{}".toRequestBody(JSON_TYPE))
+            .build()
+        execute(request)
     }
 
     private fun updateContent(accessToken: String, fileId: String, content: ByteArray) {
