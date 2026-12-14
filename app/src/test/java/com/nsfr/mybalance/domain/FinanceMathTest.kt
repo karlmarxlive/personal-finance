@@ -9,6 +9,7 @@ import com.nsfr.mybalance.data.CategoryType
 import com.nsfr.mybalance.data.TransactionEntity
 import com.nsfr.mybalance.data.TransactionType
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
@@ -202,6 +203,63 @@ class FinanceMathTest {
         val totals = FinanceMath.monthlyTotals(transactions, month)
         assertEquals(1_500, totals.incomeMinor)
         assertEquals(700, totals.expenseMinor)
+    }
+
+    @Test
+    fun `category transactions are exactly the spending that the budget counts for the month`() {
+        val budget = BudgetEntity(10, 10_000, CarryoverMode.CARRY, "2026-01")
+        val transactions = listOf(
+            transaction(1, TransactionType.EXPENSE, 8_000, cash.id, categoryId = 10, date = LocalDate.of(2026, 1, 10)),
+            transaction(2, TransactionType.EXPENSE, 4_000, cash.id, categoryId = 10, date = LocalDate.of(2026, 2, 20)),
+            transaction(3, TransactionType.EXPENSE, 1_500, cash.id, categoryId = 10, date = LocalDate.of(2026, 2, 3)),
+            transaction(4, TransactionType.EXPENSE, 700, cash.id, categoryId = 11, date = LocalDate.of(2026, 2, 4)),
+            transaction(5, TransactionType.INCOME, 9_000, cash.id, categoryId = 10, date = LocalDate.of(2026, 2, 5)),
+            transaction(6, TransactionType.ADJUSTMENT, -300, cash.id, date = LocalDate.of(2026, 2, 6)),
+            transaction(7, TransactionType.TRANSFER, 400, cash.id, targetId = card.id, date = LocalDate.of(2026, 2, 7)),
+            transaction(8, TransactionType.EXPENSE, 2_000, cash.id, categoryId = 10, date = LocalDate.of(2026, 3, 1)),
+        )
+        val february = YearMonth.of(2026, 2)
+
+        val list = FinanceMath.categoryTransactions(transactions, 10, february)
+
+        // Только траты категории 10 за февраль, в исходном порядке ленты (id 2 раньше id 3).
+        assertEquals(listOf(2L, 3L), list.map { it.id })
+        // Сумма ленты совпадает с расходом, по которому считается карточка бюджета (перенос на сумму не влияет).
+        val spent = list.sumOf { it.amountMinor }
+        assertEquals(5_500, spent)
+        assertEquals(FinanceMath.categorySpend(transactions, 10, february), spent)
+        assertEquals(spent, FinanceMath.budgetStatus(budget, february, transactions).spentMinor)
+    }
+
+    @Test
+    fun `category transactions respect the month boundaries in local time`() {
+        val zone = ZoneId.systemDefault()
+        val lastOfJanuary = LocalDateTime.of(2026, 1, 31, 23, 59, 59).atZone(zone).toInstant().toEpochMilli()
+        val firstOfFebruary = LocalDateTime.of(2026, 2, 1, 0, 0, 0).atZone(zone).toInstant().toEpochMilli()
+        val lastOfFebruary = LocalDateTime.of(2026, 2, 28, 23, 59, 59).atZone(zone).toInstant().toEpochMilli()
+        val firstOfMarch = LocalDateTime.of(2026, 3, 1, 0, 0, 0).atZone(zone).toInstant().toEpochMilli()
+        val transactions = listOf(
+            transaction(1, TransactionType.EXPENSE, 100, cash.id, categoryId = 10).copy(occurredAt = lastOfJanuary),
+            transaction(2, TransactionType.EXPENSE, 200, cash.id, categoryId = 10).copy(occurredAt = firstOfFebruary),
+            transaction(3, TransactionType.EXPENSE, 300, cash.id, categoryId = 10).copy(occurredAt = lastOfFebruary),
+            transaction(4, TransactionType.EXPENSE, 400, cash.id, categoryId = 10).copy(occurredAt = firstOfMarch),
+        )
+
+        val list = FinanceMath.categoryTransactions(transactions, 10, YearMonth.of(2026, 2))
+
+        assertEquals(listOf(2L, 3L), list.map { it.id })
+        assertEquals(500, list.sumOf { it.amountMinor })
+    }
+
+    @Test
+    fun `category transactions are empty when the category has no spending in the month`() {
+        val transactions = listOf(
+            transaction(1, TransactionType.EXPENSE, 1_000, cash.id, categoryId = 11, date = LocalDate.of(2026, 5, 2)),
+            transaction(2, TransactionType.EXPENSE, 1_000, cash.id, categoryId = 10, date = LocalDate.of(2026, 4, 2)),
+        )
+
+        assertEquals(emptyList<TransactionEntity>(), FinanceMath.categoryTransactions(transactions, 10, YearMonth.of(2026, 5)))
+        assertEquals(emptyList<TransactionEntity>(), FinanceMath.categoryTransactions(emptyList(), 10, YearMonth.of(2026, 5)))
     }
 
     private fun category(

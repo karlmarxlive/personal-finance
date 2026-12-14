@@ -133,6 +133,18 @@ object FinanceMath {
             }
         }
 
+    /**
+     * Траты категории за месяц — ровно те операции, что входят в [categorySpend] и в «Потрачено» карточки бюджета.
+     * Порядок входного списка сохраняется, поэтому лента совпадает с лентой вкладки «Лента».
+     */
+    fun categoryTransactions(
+        transactions: List<TransactionEntity>,
+        categoryId: Long,
+        month: YearMonth,
+    ): List<TransactionEntity> = transactions.filter {
+        it.type == TransactionType.EXPENSE && it.categoryId == categoryId && monthOf(it.occurredAt) == month
+    }
+
     fun validateTransaction(transaction: TransactionEntity) {
         require(transaction.sourceAccountId > 0) { "Не выбран счёт" }
         when (transaction.type) {

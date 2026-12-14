@@ -1,5 +1,6 @@
 package com.nsfr.mybalance.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,9 +18,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
@@ -59,6 +62,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -135,6 +139,9 @@ fun MyBalanceApp(
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var showCategoryEditor by remember { mutableStateOf(false) }
     var editingBudgetCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var budgetFeedCategoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val budgetFeedCategory = budgetFeedCategoryId?.let { id -> state.categories.firstOrNull { it.id == id } }
+    BackHandler(enabled = budgetFeedCategory != null) { budgetFeedCategoryId = null }
     var editingReminder by remember { mutableStateOf<ReminderEntity?>(null) }
     var showReminderEditor by remember { mutableStateOf(false) }
     var showExport by remember { mutableStateOf(false) }
@@ -174,9 +181,14 @@ fun MyBalanceApp(
     }
 
     Scaffold(
+        topBar = {
+            budgetFeedCategory?.let { category ->
+                BudgetFeedTopBar(title = category.name, onBack = { budgetFeedCategoryId = null })
+            }
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (!transactionSheet) {
+            if (!transactionSheet && budgetFeedCategory == null) {
                 NavigationBar {
                     MainTab.entries.forEach { item ->
                         NavigationBarItem(
@@ -210,12 +222,23 @@ fun MyBalanceApp(
                 viewModel::selectMonth,
                 onTransaction = { editingTransaction = it; transactionPrefill = null; transactionSheet = true },
             )
-            MainTab.BUDGETS -> BudgetsScreen(
-                state,
-                Modifier.padding(padding),
-                viewModel::selectMonth,
-                onCategory = { editingBudgetCategory = it },
-            )
+            MainTab.BUDGETS -> if (budgetFeedCategory != null) {
+                BudgetCategoryFeed(
+                    category = budgetFeedCategory,
+                    state = state,
+                    modifier = Modifier.padding(padding),
+                    onMonth = viewModel::selectMonth,
+                    onTransaction = { editingTransaction = it; transactionPrefill = null; transactionSheet = true },
+                )
+            } else {
+                BudgetsScreen(
+                    state,
+                    Modifier.padding(padding),
+                    viewModel::selectMonth,
+                    onOpenCategory = { budgetFeedCategoryId = it.id },
+                    onEditLimit = { editingBudgetCategory = it },
+                )
+            }
             MainTab.ACCOUNTS -> AccountsScreen(
                 state,
                 Modifier.padding(padding),
@@ -407,18 +430,82 @@ private fun FeedScreen(
         }
         item { Text("Операции", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         if (grouped.isEmpty()) item { EmptyHint("В этом месяце пока нет операций") }
-        grouped.forEach { (date, transactions) ->
-            item(key = "date-$date") {
-                val dayIncome = transactions.sumOf { if (it.type == TransactionType.INCOME || (it.type == TransactionType.ADJUSTMENT && it.amountMinor > 0)) kotlin.math.abs(it.amountMinor) else 0 }
-                val dayExpense = transactions.sumOf { if (it.type == TransactionType.EXPENSE || (it.type == TransactionType.ADJUSTMENT && it.amountMinor < 0)) kotlin.math.abs(it.amountMinor) else 0 }
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(date.format(DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru-RU"))), fontWeight = FontWeight.SemiBold)
-                    Text("+${formatRubles(dayIncome)}  −${formatRubles(dayExpense)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        transactionDays(grouped, accounts, categories, onTransaction)
+    }
+}
+
+/** Лента трат одной категории за выбранный месяц: та же разметка, что и «Лента», но только траты категории. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BudgetCategoryFeed(
+    category: CategoryEntity,
+    state: FinanceUiState,
+    modifier: Modifier,
+    onMonth: (YearMonth) -> Unit,
+    onTransaction: (TransactionEntity) -> Unit,
+) {
+    val month = state.selectedMonth
+    // Тот же период и та же выборка, по которым карточка бюджета считает «Потрачено».
+    val transactions = FinanceMath.categoryTransactions(state.transactions, category.id, month)
+    val spentMinor = transactions.sumOf { it.amountMinor }
+    val limitMinor = state.budgets.firstOrNull { it.categoryId == category.id }
+        ?.let { FinanceMath.budgetStatus(it, month, state.transactions).effectiveLimitMinor }
+    val grouped = transactions.groupBy { epochDate(it.occurredAt) }.toSortedMap(reverseOrder())
+    val accounts = state.accounts.associateBy { it.id }
+    val categories = state.categories.associateBy { it.id }
+
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { MonthSelector(month, onMonth) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = SurfaceRaised)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Потрачено за месяц", style = MaterialTheme.typography.labelLarge)
+                    Text(formatRubles(spentMinor), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (limitMinor != null) {
+                        Text("из ${formatRubles(limitMinor)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            items(transactions, key = { "transaction-${it.id}" }) { transaction ->
-                TransactionRow(transaction, accounts, categories, onTransaction)
+        }
+        item { Text("Операции", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
+        if (grouped.isEmpty()) item { EmptyHint("В этом месяце по категории пока нет трат") }
+        transactionDays(grouped, accounts, categories, onTransaction)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BudgetFeedTopBar(title: String, onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад") }
+        },
+    )
+}
+
+/** Дни с итогами дня и строками операций; общая часть ленты [FeedScreen] и ленты категории. */
+private fun LazyListScope.transactionDays(
+    grouped: Map<LocalDate, List<TransactionEntity>>,
+    accounts: Map<Long, AccountEntity>,
+    categories: Map<Long, CategoryEntity>,
+    onTransaction: (TransactionEntity) -> Unit,
+) {
+    grouped.forEach { (date, transactions) ->
+        item(key = "date-$date") {
+            val dayIncome = transactions.sumOf { if (it.type == TransactionType.INCOME || (it.type == TransactionType.ADJUSTMENT && it.amountMinor > 0)) kotlin.math.abs(it.amountMinor) else 0 }
+            val dayExpense = transactions.sumOf { if (it.type == TransactionType.EXPENSE || (it.type == TransactionType.ADJUSTMENT && it.amountMinor < 0)) kotlin.math.abs(it.amountMinor) else 0 }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(date.format(DateTimeFormatter.ofPattern("d MMMM", Locale.forLanguageTag("ru-RU"))), fontWeight = FontWeight.SemiBold)
+                Text("+${formatRubles(dayIncome)}  −${formatRubles(dayExpense)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        items(transactions, key = { "transaction-${it.id}" }) { transaction ->
+            TransactionRow(transaction, accounts, categories, onTransaction)
         }
     }
 }
@@ -473,7 +560,8 @@ private fun BudgetsScreen(
     state: FinanceUiState,
     modifier: Modifier,
     onMonth: (YearMonth) -> Unit,
-    onCategory: (CategoryEntity) -> Unit,
+    onOpenCategory: (CategoryEntity) -> Unit,
+    onEditLimit: (CategoryEntity) -> Unit,
 ) {
     val categories = FinanceMath.budgetCategories(state.categories)
     val budgets = state.budgets.associateBy { it.categoryId }
@@ -489,15 +577,18 @@ private fun BudgetsScreen(
                 FinanceMath.budgetTotals(state.categories, state.budgets, state.transactions, state.selectedMonth),
             )
         }
-        item { Text("Нажмите на категорию, чтобы задать месячный лимит.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { Text("Нажмите на категорию, чтобы увидеть траты за месяц. Лимит меняется кнопкой с карандашом.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(categories, key = { it.id }) { category ->
             val budget = budgets[category.id]
             val status = budget?.let { FinanceMath.budgetStatus(it, state.selectedMonth, state.transactions) }
-            Card(onClick = { onCategory(category) }, colors = CardDefaults.cardColors(containerColor = SurfaceRaised)) {
+            Card(onClick = { onOpenCategory(category) }, colors = CardDefaults.cardColors(containerColor = SurfaceRaised)) {
                 Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Icon(categoryIcon(category.iconKey), null, tint = Color(category.colorArgb))
                         Text(category.name, Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = { onEditLimit(category) }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Изменить лимит: ${category.name}", modifier = Modifier.size(20.dp))
+                        }
                         Icon(Icons.Rounded.ChevronRight, null)
                     }
                     if (status == null) {
