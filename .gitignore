@@ -12,3 +12,4 @@ app/schemas/
 toolchain/
 *.jks
 *.keystore
+dist-wsl/
