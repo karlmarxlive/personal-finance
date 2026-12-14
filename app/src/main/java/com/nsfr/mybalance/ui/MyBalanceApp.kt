@@ -577,7 +577,6 @@ private fun BudgetsScreen(
                 FinanceMath.budgetTotals(state.categories, state.budgets, state.transactions, state.selectedMonth),
             )
         }
-        item { Text("Нажмите на категорию, чтобы увидеть траты за месяц. Лимит меняется кнопкой с карандашом.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(categories, key = { it.id }) { category ->
             val budget = budgets[category.id]
             val status = budget?.let { FinanceMath.budgetStatus(it, state.selectedMonth, state.transactions) }
