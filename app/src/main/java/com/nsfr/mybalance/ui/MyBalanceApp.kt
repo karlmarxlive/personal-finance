@@ -129,6 +129,7 @@ fun MyBalanceApp(
     onRequestTile: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onConnectDrive: () -> Unit,
+    onSwitchDriveAccount: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(MainTab.FEED) }
     var transactionSheet by rememberSaveable { mutableStateOf(false) }
@@ -258,6 +259,8 @@ fun MyBalanceApp(
                 onEditReminder = { editingReminder = it; showReminderEditor = true },
                 onDeleteReminder = viewModel::deleteReminder,
                 onConnectDrive = onConnectDrive,
+                onSwitchDriveAccount = onSwitchDriveAccount,
+                onDisconnectDrive = viewModel::disconnectDrive,
                 onAutoDriveChange = viewModel::setAutoDriveExport,
                 onExportDriveNow = viewModel::exportDriveNow,
             )
@@ -687,6 +690,8 @@ private fun MoreScreen(
     onEditReminder: (ReminderEntity) -> Unit,
     onDeleteReminder: (ReminderEntity) -> Unit,
     onConnectDrive: () -> Unit,
+    onSwitchDriveAccount: () -> Unit,
+    onDisconnectDrive: () -> Unit,
     onAutoDriveChange: (Boolean) -> Unit,
     onExportDriveNow: () -> Unit,
 ) {
@@ -712,6 +717,8 @@ private fun MoreScreen(
                 drive = state.settings.drive,
                 onAutoChange = onAutoDriveChange,
                 onConnect = onConnectDrive,
+                onSwitchAccount = onSwitchDriveAccount,
+                onDisconnect = onDisconnectDrive,
                 onExportNow = onExportDriveNow,
             )
         }

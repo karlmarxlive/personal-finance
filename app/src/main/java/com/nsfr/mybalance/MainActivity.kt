@@ -21,9 +21,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.nsfr.mybalance.drive.DriveAccountManager
 import com.nsfr.mybalance.drive.DriveAuthOutcome
 import com.nsfr.mybalance.drive.DriveExportScheduler
 import com.nsfr.mybalance.drive.GoogleDriveAuth
+import com.nsfr.mybalance.drive.GoogleDriveClient
+import com.nsfr.mybalance.drive.PlayServicesDriveGrants
 import com.nsfr.mybalance.io.CsvFilter
 import com.nsfr.mybalance.system.QuickAddTileService
 import com.nsfr.mybalance.system.ReminderScheduler
@@ -39,11 +42,18 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val applicationContainer get() = application as MyBalanceApplication
     private val viewModel: FinanceViewModel by viewModels {
+        val driveScheduler = DriveExportScheduler(this)
         FinanceViewModel.Factory(
             applicationContainer.financeRepository,
             applicationContainer.settingsRepository,
             ReminderScheduler(this),
-            DriveExportScheduler(this),
+            driveScheduler,
+            DriveAccountManager(
+                store = applicationContainer.settingsRepository,
+                grants = PlayServicesDriveGrants(this),
+                lookup = GoogleDriveClient(),
+                scheduler = driveScheduler,
+            ),
         )
     }
 
@@ -76,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private val driveConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         lifecycleScope.launch {
             when (val outcome = GoogleDriveAuth.fromConsentResult(this@MainActivity, result.resultCode, result.data)) {
-                is DriveAuthOutcome.Authorized -> viewModel.onDriveConnected()
+                is DriveAuthOutcome.Authorized -> viewModel.onDriveAuthorized(outcome.accessToken)
                 is DriveAuthOutcome.Failed -> viewModel.onDriveError(outcome.message)
                 is DriveAuthOutcome.ConsentRequired -> viewModel.onDriveError("Не удалось завершить вход в Google Drive")
             }
@@ -105,6 +115,7 @@ class MainActivity : ComponentActivity() {
                     onRequestTile = { requestQuickSettingsTile() },
                     onRequestNotificationPermission = { requestNotificationPermission() },
                     onConnectDrive = { connectDrive() },
+                    onSwitchDriveAccount = { switchDriveAccount() },
                 )
             }
         }
@@ -173,10 +184,16 @@ class MainActivity : ComponentActivity() {
         viewModel.setTilePrompted()
     }
 
+    /** Смена аккаунта: сначала отзываем и очищаем старый доступ, и только потом показываем выбор аккаунта. */
+    private fun switchDriveAccount() {
+        viewModel.switchDriveAccount { connectDrive() }
+    }
+
+    /** Явный вход: всегда показываем выбор аккаунта, иначе Play services может тихо взять прошлый. */
     private fun connectDrive() {
         lifecycleScope.launch {
-            when (val outcome = GoogleDriveAuth.authorize(this@MainActivity)) {
-                is DriveAuthOutcome.Authorized -> viewModel.onDriveConnected()
+            when (val outcome = GoogleDriveAuth.authorize(this@MainActivity, selectAccount = true)) {
+                is DriveAuthOutcome.Authorized -> viewModel.onDriveAuthorized(outcome.accessToken)
                 is DriveAuthOutcome.ConsentRequired -> driveConsent.launch(
                     IntentSenderRequest.Builder(outcome.intentSender).build(),
                 )

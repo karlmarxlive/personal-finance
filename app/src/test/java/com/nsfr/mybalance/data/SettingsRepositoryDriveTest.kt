@@ -24,6 +24,8 @@ class SettingsRepositoryDriveTest {
     @Test
     fun `connection state follows sign in, revocation and reconnection`() = runBlocking {
         val repository = SettingsRepository(RuntimeEnvironment.getApplication())
+        // DataStore общий для всех тестов класса: начинаем с чистого состояния аккаунта.
+        repository.clearDriveAccount()
 
         assertFalse(drive(repository).connected)
         assertFalse(drive(repository).needsSignIn)
@@ -55,6 +57,39 @@ class SettingsRepositoryDriveTest {
         repository.advanceDriveMarker(LocalDate.of(2026, 11, 30))
 
         assertEquals(LocalDate.of(2026, 12, 15), drive(repository).lastExportedPeriodEnd)
+    }
+
+    @Test
+    fun `saving an account keeps its email and clearing it resets the whole account state`() = runBlocking {
+        val repository = SettingsRepository(RuntimeEnvironment.getApplication())
+        repository.clearDriveAccount()
+
+        repository.setDriveAutoEnabled(true)
+        repository.saveDriveAccount("me@example.com")
+        repository.advanceDriveMarker(LocalDate.of(2026, 12, 15))
+
+        drive(repository).let { saved ->
+            assertEquals("me@example.com", saved.accountEmail)
+            assertTrue(saved.connected)
+            assertFalse(saved.needsSignIn)
+            assertEquals(LocalDate.of(2026, 12, 15), saved.lastExportedPeriodEnd)
+        }
+
+        repository.recordDriveAttempt(ExportPeriod(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 15)), 1L, "ошибка")
+        assertEquals("ошибка", drive(repository).lastError)
+
+        repository.clearDriveAccount()
+
+        drive(repository).let { cleared ->
+            assertNull(cleared.accountEmail)
+            assertFalse(cleared.connected)
+            assertFalse(cleared.needsSignIn)
+            assertNull(cleared.lastExportedPeriodEnd)
+            assertNull(cleared.lastAttemptAt)
+            assertNull(cleared.lastPeriod)
+            assertNull(cleared.lastError)
+            assertTrue("очистка аккаунта не выключает автовыгрузку", cleared.autoEnabled)
+        }
     }
 
     private suspend fun drive(repository: SettingsRepository) = repository.settings.first().drive

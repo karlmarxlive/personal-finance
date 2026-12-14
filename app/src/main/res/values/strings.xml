@@ -4,4 +4,16 @@
     <string name="tile_label">Добавить расход</string>
     <string name="reminder_channel_name">Финансовые напоминания</string>
     <string name="reminder_channel_description">Напоминания о запланированных расходах и доходах</string>
+    <string name="drive_account_not_connected">Аккаунт Google не подключён</string>
+    <string name="drive_account_connected">Аккаунт Google подключён</string>
+    <string name="drive_account_connected_email">Подключён аккаунт: %1$s</string>
+    <string name="drive_account_needs_sign_in">Нужен повторный вход в Google: доступ отозван или истёк</string>
+    <string name="drive_connect">Подключить Google Drive / войти</string>
+    <string name="drive_sign_in_again">Войти снова</string>
+    <string name="drive_switch_account">Сменить аккаунт</string>
+    <string name="drive_disconnect">Отключить</string>
+    <string name="drive_export_now">Выгрузить сейчас</string>
+    <string name="drive_disconnect_title">Отключить Google Drive?</string>
+    <string name="drive_disconnect_message">Автовыгрузка выключится, доступ приложения к Drive будет отозван. Файлы, которые уже лежат в Drive, не удаляются.</string>
+    <string name="drive_cancel">Отмена</string>
 </resources>

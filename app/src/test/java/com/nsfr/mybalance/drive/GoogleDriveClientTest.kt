@@ -25,6 +25,18 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class GoogleDriveClientTest {
     @Test
+    fun `account email is read from the about response`() {
+        assertEquals("me@example.com", GoogleDriveClient.parseAccountEmail("""{"user":{"emailAddress":"me@example.com"}}"""))
+    }
+
+    @Test
+    fun `about response without an email gives no account email`() {
+        assertNull(GoogleDriveClient.parseAccountEmail("""{"user":{}}"""))
+        assertNull(GoogleDriveClient.parseAccountEmail("""{"user":{"emailAddress":""}}"""))
+        assertNull(GoogleDriveClient.parseAccountEmail("{}"))
+    }
+
+    @Test
     fun `query literal wraps the name in quotes`() {
         assertEquals("'Мои финансы'", GoogleDriveClient.quote("Мои финансы"))
     }

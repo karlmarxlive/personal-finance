@@ -55,12 +55,19 @@ class DriveExportWorker(appContext: Context, params: WorkerParameters) : Corouti
  *   Периоды выгружаются при первой проверке после наступления 1-го или 16-го числа, точное время не гарантируется.
  * - Разовые запуски (догонка и «Выгрузить сейчас») стоят в одной цепочке с APPEND, чтобы не выгружать параллельно.
  */
-class DriveExportScheduler(private val context: Context) {
+class DriveExportScheduler(private val context: Context) : DriveAutoExportScheduler {
     private val networkConstraints = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
 
-    fun setAutoEnabled(enabled: Boolean) {
+    /** Снимает обе очереди: ежедневную проверку и разовые выгрузки. Нужно при смене или отключении аккаунта. */
+    override fun cancelAll() {
+        val manager = WorkManager.getInstance(context)
+        manager.cancelUniqueWork(dailyWorkName)
+        manager.cancelUniqueWork(onceWorkName)
+    }
+
+    override fun setAutoEnabled(enabled: Boolean) {
         val manager = WorkManager.getInstance(context)
         if (enabled) {
             val request = PeriodicWorkRequestBuilder<DriveExportWorker>(1, TimeUnit.DAYS)
@@ -73,7 +80,7 @@ class DriveExportScheduler(private val context: Context) {
     }
 
     /** Догонка: выгрузить все невыгруженные периоды. */
-    fun runCatchUp() = enqueueOnce(manual = false)
+    override fun runCatchUp() = enqueueOnce(manual = false)
 
     /** Ручной запуск: выгрузить последний завершившийся период. */
     fun runNow() = enqueueOnce(manual = true)

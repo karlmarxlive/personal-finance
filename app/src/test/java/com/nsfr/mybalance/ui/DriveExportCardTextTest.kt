@@ -7,20 +7,27 @@ import org.junit.Test
 
 class DriveExportCardTextTest {
     @Test
-    fun `account is shown as connected only when access is confirmed`() {
-        assertEquals("Аккаунт Google подключён", driveAccountLine(DriveSettings(connected = true)))
+    fun `connected account with a known email shows that email`() {
+        val state = driveAccountUi(DriveSettings(connected = true, accountEmail = "me@example.com"))
+
+        assertEquals(DriveAccountUi.Connected("me@example.com"), state)
+    }
+
+    @Test
+    fun `connected account whose email is unknown is still shown as connected`() {
+        assertEquals(DriveAccountUi.Connected(null), driveAccountUi(DriveSettings(connected = true)))
     }
 
     @Test
     fun `revoked access asks for a new sign in instead of claiming connection`() {
-        val line = driveAccountLine(DriveSettings(connected = false, needsSignIn = true))
+        val state = driveAccountUi(DriveSettings(connected = false, needsSignIn = true, accountEmail = "me@example.com"))
 
-        assertEquals("Нужен повторный вход в Google: доступ отозван или истёк", line)
+        assertEquals(DriveAccountUi.NeedsSignIn("me@example.com"), state)
     }
 
     @Test
     fun `never connected account is simply not connected`() {
-        assertEquals("Аккаунт Google не подключён", driveAccountLine(DriveSettings()))
+        assertEquals(DriveAccountUi.NotConnected, driveAccountUi(DriveSettings()))
     }
 
     @Test

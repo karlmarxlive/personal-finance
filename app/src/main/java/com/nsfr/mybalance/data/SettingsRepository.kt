@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.nsfr.mybalance.drive.DriveAccountStore
 import com.nsfr.mybalance.drive.DriveExportStore
 import com.nsfr.mybalance.drive.ExportPeriod
 import java.io.IOException
@@ -26,6 +27,8 @@ data class UserSettings(
 /** Состояние автовыгрузки CSV в Google Drive. Хранится только на устройстве, в резервную копию не входит. */
 data class DriveSettings(
     val autoEnabled: Boolean = false,
+    /** E-mail подключённого аккаунта Google; null, если аккаунта нет или узнать его не удалось. */
+    val accountEmail: String? = null,
     /** Последний известный результат авторизации: true, если доступ был выдан и не отозван. */
     val connected: Boolean = false,
     /** Доступ был, но Google его отозвал или он истёк (ошибка 401/403 или отказ при тихом входе). */
@@ -40,10 +43,11 @@ data class DriveSettings(
     val lastError: String? = null,
 )
 
-class SettingsRepository(private val context: Context) : DriveExportStore {
+class SettingsRepository(private val context: Context) : DriveExportStore, DriveAccountStore {
     private object Keys {
         val tilePrompted = booleanPreferencesKey("tile_prompted")
         val driveAutoEnabled = booleanPreferencesKey("drive_auto_enabled")
+        val driveAccountEmail = stringPreferencesKey("drive_account_email")
         val driveConnected = booleanPreferencesKey("drive_connected")
         val driveNeedsSignIn = booleanPreferencesKey("drive_needs_sign_in")
         val driveLastExportedEnd = stringPreferencesKey("drive_last_exported_end")
@@ -62,6 +66,7 @@ class SettingsRepository(private val context: Context) : DriveExportStore {
                 tilePrompted = preferences[Keys.tilePrompted] ?: false,
                 drive = DriveSettings(
                     autoEnabled = preferences[Keys.driveAutoEnabled] ?: false,
+                    accountEmail = preferences[Keys.driveAccountEmail],
                     connected = preferences[Keys.driveConnected] ?: false,
                     needsSignIn = preferences[Keys.driveNeedsSignIn] ?: false,
                     lastExportedPeriodEnd = preferences[Keys.driveLastExportedEnd]?.let(::parseDate),
@@ -78,11 +83,37 @@ class SettingsRepository(private val context: Context) : DriveExportStore {
         context.settingsDataStore.edit { it[Keys.tilePrompted] = value }
     }
 
-    suspend fun setDriveAutoEnabled(value: Boolean) {
+    override suspend fun setDriveAutoEnabled(value: Boolean) {
         context.settingsDataStore.edit { it[Keys.driveAutoEnabled] = value }
     }
 
     override suspend fun readDriveSettings(): DriveSettings = settings.first().drive
+
+    override suspend fun saveDriveAccount(email: String?) {
+        context.settingsDataStore.edit {
+            it[Keys.driveConnected] = true
+            it[Keys.driveNeedsSignIn] = false
+            it.remove(Keys.driveError)
+            if (email != null) it[Keys.driveAccountEmail] = email else it.remove(Keys.driveAccountEmail)
+        }
+    }
+
+    /**
+     * Сброс состояния аккаунта: e-mail, подключение и отметка догонки. Отметку сбрасываем, потому что файлы
+     * прошлого аккаунта в Drive нового аккаунта не лежат: новый аккаунт догоняет периоды заново.
+     */
+    override suspend fun clearDriveAccount() {
+        context.settingsDataStore.edit {
+            it.remove(Keys.driveAccountEmail)
+            it[Keys.driveConnected] = false
+            it[Keys.driveNeedsSignIn] = false
+            it.remove(Keys.driveLastExportedEnd)
+            it.remove(Keys.driveAttemptAt)
+            it.remove(Keys.drivePeriodStart)
+            it.remove(Keys.drivePeriodEnd)
+            it.remove(Keys.driveError)
+        }
+    }
 
     /** Доступ подтверждён (вход или успешная загрузка): снимаем «нужен вход» и прошлую ошибку. */
     override suspend fun markDriveConnected() {

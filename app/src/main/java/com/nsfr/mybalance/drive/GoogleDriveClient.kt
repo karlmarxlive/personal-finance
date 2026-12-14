@@ -19,7 +19,15 @@ class DriveApiException(val code: Int, message: String, val reason: String? = nu
  * Минимальный клиент Drive REST v3 поверх OkHttp.
  * Работает с scope `drive.file`: видны только файлы и папки, созданные этим приложением.
  */
-class GoogleDriveClient(private val http: OkHttpClient = defaultHttpClient()) : DriveFiles {
+class GoogleDriveClient(private val http: OkHttpClient = defaultHttpClient()) : DriveFiles, DriveAccountLookup {
+
+    /** E-mail владельца Drive через about.get: работает с тем же scope drive.file, отдельный scope не нужен. */
+    override fun fetchAccountEmail(accessToken: String): String? {
+        val url = "$API/about".toHttpUrl().newBuilder()
+            .addQueryParameter("fields", "user(emailAddress)")
+            .build()
+        return parseAccountEmail(execute(Request.Builder().url(url).header(AUTHORIZATION, bearer(accessToken)).get().build()))
+    }
 
     /**
      * Возвращает id вложенной папки по цепочке имён от корня Drive, создавая недостающие.
@@ -171,6 +179,10 @@ class GoogleDriveClient(private val http: OkHttpClient = defaultHttpClient()) : 
             .build()
 
         private fun bearer(token: String) = "Bearer $token"
+
+        /** Достаёт `user.emailAddress` из ответа about.get; пустой или отсутствующий e-mail даёт null. */
+        internal fun parseAccountEmail(body: String): String? =
+            JSONObject(body).optJSONObject("user")?.optString("emailAddress")?.takeIf { it.isNotEmpty() }
 
         /** Литерал для параметра `q` Drive: экранирует кавычки и обратную косую черту. */
         internal fun quote(value: String): String =
